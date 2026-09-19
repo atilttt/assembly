@@ -74,7 +74,7 @@
 ```
   x -> {"%int x" -> stdout} ~ вывод интов
   
-  ~ Вывод char
+   Вывод char
   c -> 'A' (char)
   c -> {"%char c" -> stdout} ~ вывод char
   
