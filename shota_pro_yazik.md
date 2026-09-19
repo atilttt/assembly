@@ -82,3 +82,18 @@
   f -> 93.99 (float)
   f -> {"%float f" -> stdout} ~вывод float
 ```
+
+
+5. Иток предположений для оценки
+```
+  a ->> 10 (int)
+  b -> 20 (int)
+  
+  (a,b) -> add -> s
+  
+  a ->> s
+
+  if (a <= b) 
+    -> {"%int b", a -> stdout}
+    -> {"%int b", b -> stdout}
+```
