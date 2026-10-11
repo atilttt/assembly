@@ -109,8 +109,8 @@ section .text
         mov eax, 4
         mov ebx, 1
         mov ecx, data
-        mov edx, 512*2
-        int 0x80
+
+
 
         mov eax, 1 
         xor ebx, ebx
