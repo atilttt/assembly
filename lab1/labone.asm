@@ -108,5 +108,3 @@ section .text
 		; done
 		mov eax, 1
 		int 0x80
-
-

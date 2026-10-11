@@ -2,6 +2,7 @@
 
 file="$1"
 
+
 if [[ -z "$file" ]]; then 
     printf "Нада файл передать, типа ./asm.sh asm.asm\n"
     exit 1
