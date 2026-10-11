@@ -104,7 +104,6 @@ section .text
         mov al, [esp]
         mov dl, [esp + 4]
 		
-		; ну тут уже не сохранишь ничо, потому так
 		; done
 		mov eax, 1
 		int 0x80

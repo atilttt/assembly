@@ -23,8 +23,8 @@ section .text
         mul eax
         inc eax 
         
-        mov [val_a], eax ; пусть в а лежит младшие и в доп переменной лежит ее старшие
-        mov [val_chisl], edx
+        mov dword [val_a], eax ; пусть в а лежит младшие и в доп переменной лежит ее старшие
+        mov dword [val_chisl], edx
         xor eax, eax 
         xor edx, edx 
 

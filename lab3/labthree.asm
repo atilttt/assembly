@@ -5,6 +5,8 @@ section .rodata
     lenmsg equ $-msglaba
     massiv_strochki db "----"
     lensrt equ $-massiv_strochki
+    filename dw "Array.txt", 10
+    lenfile equ $-filename
 
 
 section .bss
@@ -20,6 +22,8 @@ section .bss
     count_nechet resd 1 ; начиная с 128 до 255 (нечентные числа)
     count_pisyat resd 1 ; начиная с 256 до 383 ( >= 50000)
     count_desyat resd 1 ; начиная с 384 до 512 (< 10000)
+
+    discrfile resd 1 ; оказывается понадобится и файловый дескриптор
 
 section .text
     _start:
@@ -104,14 +108,35 @@ section .text
         ret
     ; рандом функция
 
-    ; конец программы
+    ; конец программы, ну почти
     _done:
+        ; Открыть для записи, создать, очистить прежнее содержимое
+        mov eax, 5
+        mov ebx, filename
+        mov ecx, 0o1101 ; чет в хексах он миня не понял, мб я дурак
+        mov edx, 0o644
+        int 0x80
+
+        test eax, eax
+        js _error
+        mov [discrfile], eax
+
+        ; Записать массив
         mov eax, 4
-        mov ebx, 1
+        mov ebx, [discrfile]
         mov ecx, data
+        mov edx, 512*2
+        int 0x80
 
+        ; Закрыть файл
+        mov eax, 6
+        mov ebx, [discrfile]
+        int 0x80
 
+        ; gg
+        mov eax, 1           
+        int 0x80
 
-        mov eax, 1 
-        xor ebx, ebx
+    _error:
+        mov eax, 1
         int 0x80
