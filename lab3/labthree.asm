@@ -5,7 +5,7 @@ section .rodata
     lenmsg equ $-msglaba
     massiv_strochki db "----"
     lensrt equ $-massiv_strochki
-    filename dw "Array.txt", 10
+    filename db "Array.txt", 0 
     lenfile equ $-filename
 
 
@@ -24,6 +24,7 @@ section .bss
     count_desyat resd 1 ; начиная с 384 до 512 (< 10000)
 
     discrfile resd 1 ; оказывается понадобится и файловый дескриптор
+    number_buf resb 6 ; да и выводить символы надо 
 
 section .text
     _start:
@@ -110,7 +111,6 @@ section .text
 
     ; конец программы, ну почти
     _done:
-        ; Открыть для записи, создать, очистить прежнее содержимое
         mov eax, 5
         mov ebx, filename
         mov ecx, 0o1101 ; чет в хексах он миня не понял, мб я дурак
@@ -119,24 +119,56 @@ section .text
 
         test eax, eax
         js _error
+        
+        ; ваще изначально писал просто фигню, ну седня на лекции декодили код  на чтение массива и там красиво реализовано, пришлось с нейронкой покумекать, как выводить красиво числа, но основная идея вывода была нагло стырена с лекции
         mov [discrfile], eax
+        mov esi, data          
+        xor edi, edi            
 
-        ; Записать массив
-        mov eax, 4
-        mov ebx, [discrfile]
-        mov ecx, data
-        mov edx, 512*2
-        int 0x80
+    _print_array:
+        movzx eax, word [esi] 
+        call NUMBER_TO_TEXT    
 
-        ; Закрыть файл
-        mov eax, 6
-        mov ebx, [discrfile]
-        int 0x80
+        mov eax, 4            
+        mov ebx, 1            
+        int 0x80              
 
-        ; gg
-        mov eax, 1           
-        int 0x80
+        mov eax, 4             
+        mov ebx, [discrfile]   
+        int 0x80               
+
+        add esi, 2             
+        inc edi                
+        cmp edi, 512          
+        jb _print_array        
 
     _error:
         mov eax, 1
         int 0x80
+
+
+    NUMBER_TO_TEXT:
+        lea ecx, [number_buf+5] 
+        mov byte [ecx], ' '   ; пробельчик, гугл сказал так можно, не обязательно ASCII
+        mov ebx, edi           
+        inc ebx                
+        test ebx, 15           ; до этого я бы сам ни в жизнь не догадался изначально писал глупый вывод просто в строчку, пошел гуглить ничо не нашел, пришел к великому)
+        jnz _separator_ready  
+        mov byte [ecx], 10     ; перевод строки
+
+
+    ; тут греха таить не буду, не моя идея так выводить, ну исправлять пришлось
+    _separator_ready:
+        mov ebx, 10  
+    _convert_digit:
+        xor edx, edx ; обязательно обнулять
+        div ebx                
+        add dl, '0'  ; до этого тоже бы в жизни не догадался, изначально там просто был мрак       
+        dec ecx                
+        mov [ecx], dl        
+        test eax, eax  ; частное ноль вышли
+        jnz _convert_digit   
+
+        lea edx, [number_buf+6] 
+        sub edx, ecx           
+        ret                    
