@@ -1,4 +1,4 @@
-#!/usr/bin/bash 
+#!/bin/bash 
 
 file="$1"
 
@@ -10,5 +10,5 @@ fi
 
 fileo="${file%.asm}"
 
-nasm -f elf32 -g -F dwarf -o "${fileo}.o" "$file"
+nasm -f elf32 -g -F dwarf -o "${fileo}.o" "$file" || exit 1
 ld -m elf_i386 -o "$fileo" "${fileo}.o"

@@ -1,79 +1,22 @@
-program = newlines, function, { newlines, function },
-          newlines, EOF ;
+# Грамматика ATL
 
-function = "(", [ parameters ], ")", "=>",
-           IDENTIFIER, "(", return_type, ")", "=>",
-           function_body ;
+Квадратные скобки означают «можно пропустить», фигурные — «можно повторить сколько угодно раз».
 
+```ebnf
+program    = { command, EOL }, [ command ], EOF ;
+command    = function | IDENTIFIER, "->", expression | expression, "->", "stdout" ;
+function   = "int", IDENTIFIER, "(", [ parameters ], ")", (";" | [ EOL ], body) ;
 parameters = parameter, { ",", parameter } ;
-parameter = IDENTIFIER, "(", type, ")" ;
+parameter  = "int", IDENTIFIER ;
+body       = "{", [ EOL ], "return", expression, ";", [ EOL ], "}" ;
+expression = product, { ("+" | "-"), product } ;
+product    = value, { ("*" | "/"), value } ;
+value      = INT_LITERAL | IDENTIFIER, [ "(", [ arguments ], ")" ] ;
+arguments  = expression, { ",", expression } ;
+```
 
-type = "int" | "float" | "char" | "bool" ;
-return_type = type | "void" ;
+`IDENTIFIER` — имя вида `temp2`. Первая буква от `a` до `z`, дальше такие же буквы или цифры. Слова `int`, `return` и `stdout` лексер узнаёт отдельно.
 
-function_body = "{", newlines,
-                { declaration, line_end },
-                { statement, line_end },
-                "}" ;
+`INT_LITERAL` — одна или больше десятичных цифр. Минус перед цифрами входит в число в начале строки, после `return`, стрелки, знака операции, `(` или запятой. Например, в `return -3;` получим число `-3`, а в `return cost(3,5)-2;` минус означает вычитание.
 
-declaration = IDENTIFIER, "->", expression, "(", type, ")" ;
-
-statement = assignment
-          | output
-          | call
-          | if_statement
-          | while_statement
-          | return_statement
-          | "bb" ;
-
-assignment = IDENTIFIER, "->", expression ;
-
-output = output_item, { ",", output_item }, "->",
-         ("stdout" | "stderr") ;
-
-output_item = expression | STRING_LITERAL ;
-
-block = "{", newlines, { statement, line_end }, "}" ;
-
-if_statement = "if", ":", expression, "->", block,
-               { newlines, "|->", expression, "->", block },
-               [ newlines, "->", block ] ;
-
-while_statement = "while", ":", expression, "=>", block ;
-
-return_statement = "return", [ expression ] ;
-
-expression = sum, [ comparison_operator, sum ] ;
-
-comparison_operator = "==" | "!=" | ">>" | "<<"
-                    | ">>=" | "<<=" ;
-
-sum = product, { ("+" | "-"), product } ;
-
-product = unary, { ("*" | "/" | "%"), unary } ;
-
-unary = "-", unary | primary ;
-
-primary = IDENTIFIER
-        | literal
-        | call
-        | "(", expression, ")" ;
-
-literal = INT_LITERAL
-        | FLOAT_LITERAL
-        | CHAR_LITERAL
-        | "true"
-        | "false" ;
-
-call = function_name, "(", [ arguments ], ")" ;
-
-function_name = IDENTIFIER
-              | "read_int"
-              | "read_float"
-              | "read_char"
-              | "read_bool" ;
-
-arguments = expression, { ",", expression } ;
-
-newlines = { EOL } ;
-line_end = EOL, { EOL } ;
+`EOL` — перевод строки, в которой были лексемы. Пустые строки, в том числе с пробелами и табами, лексер пропускает. В конце идёт `EOF`. У последней команды перевод строки по желанию.

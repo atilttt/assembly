@@ -1,0 +1,777 @@
+global _start
+
+
+section .bss                    
+    FileStart resd 1         ; Адрес файла сюда положим. Читать будем несколько раз, потому и делаем такую переменную аля
+    PrevToken resd 1         ; Тип последнего прочитанного токена (а название токена у нас - это адрес строки-название, они описаны ниже)
+    TempCreated resb 1       ; 
+    AstMode resb 1           ; Флаг для работы либо парсера, либо лексера (--ast)
+    FreeNode resd 1          ; Ну под node мы тут будем понимать адрес под узел дерева -> freenode адрес некс свободного места под хранение узла
+    NodesEnd resd 1          ; конец памяти фринод догнал енднод тада гг усе
+
+
+section .rodata
+    
+    ; ================================ ТОКЕЕЕЕННННЫЫЫ ================================
+    ; Все токены языка, к каждому привел по коментарию, поэтому будет видно кто за что отвечает
+    ; все по байту, боше не нада
+    ; везде завершающие нолики
+        
+    MyFile db "my_hello_world.atl", 0   ;  Если файл не передали, то в тупую даем my_hello_world.atl, не умею и не хочу крит ошибку ему ложить
+    
+    ; типы слов 
+    NameToken db "IDENTIFIER ", 0       ;  Identifier - это имя перменной (токен отвечающий за имя переменной)
+    IntToken db "INT_LITERAL ", 0       ;  INT_LITERAL - это само число (интовое) ну типа циферка
+    TypeIntToken db "TYPE_INT ", 0      ;  TYPE_INT - это int (токен отвечающий за определения слово int)
+    ReturnToken db "RETURN ", 0         ;  RETURN - это return (токен отв за return)
+    ; типы слов
+
+    ; стрелка и арифм знаки
+    ArrowToken db "ARROW ", 0           ;  ARROW - arrow - это стрелки
+    PlusToken db "PLUS ", 0             ;  PLUS - токены сложения 
+    MinusToken db "MINUS ", 0           ;  MINUS - токены вычитания
+    StarToken db "STAR ", 0             ;  STAR -  умножение
+    SlashToken db "SLASH ", 0           ;  SLASH - деление 
+    ; стрелка и арифм знаки
+
+    ;
+    LeftParenToken db "LPAREN ", 0      ;  LPAREN - скобки там ниже круглые йоу
+    RightParenToken db "RPAREN ", 0     ;  
+    CommaToken db "COMMA ", 0           ;  COMMA - это запятульки
+    LeftBraceToken db "LBRACE ", 0      ;  фигурные скибки
+    RightBraceToken db "RBRACE ", 0     
+    ;  
+    
+    SemicolonToken db "SEMICOLON ", 0   ;  запятульки и точки с запятульками
+    StdoutToken db "STDOUT ", 0         ;  STDOUT - это stdout токен
+    EndLine db "EOL", 0                 ;  конец строчечьки в конец строки вставлять будем
+    EndFile db "EOF", 0                 ;  конец файличьки в конец файлика бахнем
+    NewLine db 10, 0                    ;  и перевод строки
+
+    ; Все токены языка, к каждому привел по коментарию, поэтому будет видно кто за что отвечает
+    ; ================================ ТОКЕЕЕЕННННЫЫЫ ================================
+
+    ; ================================ Все что связано с AST и тд ==========================
+    AstFlag db "--ast", 0 ; Строка --ast с нулём на конце. С ней в _start сравнивают первый аргумент.
+    NodeKind   equ 0
+    NodeText   equ 4      
+    NodeLength equ 8      
+    NodeChild  equ 12
+    NodeNext   equ 16
+    NodeSize   equ 20
+
+    ProgramKind db "program", 0
+    DeclKind    db "declare", 0
+    FuncKind    db "function", 0
+    ParamKind   db "param", 0
+    ReturnKind  db "return", 0
+    AssignKind  db "assign", 0
+    PrintKind   db "stdout", 0
+    BinaryKind  db "binary", 0
+    CallKind    db "call", 0
+    NameKind    db "name", 0
+    NumberKind  db "int", 0
+    ExpectedMsg db "Ожидалось: ", 0
+    FoundMsg    db ", получено: ", 0
+    ValueMsg    db "число или имя", 0
+    NoNodeSpace db "Не хватило памяти для AST", 10, 0
+    AstOpen     db "(", 0
+    AstClose    db ")", 0
+    AstSpace    db " ", 0
+
+    Signs db "+*/(),{};"                ;    
+    SignCount equ $ - Signs             ;  
+    SignTokens dd PlusToken, StarToken, SlashToken, LeftParenToken, RightParenToken
+               dd CommaToken, LeftBraceToken, RightBraceToken, SemicolonToken       ;
+ 
+    ArrayName db "tokens.json", 0       ;  че куда выводим
+    ArrayStart db '[', 10, 0            ;  
+    ItemStart db '  "', 0               ;  
+    ItemEnd db '",', 10, 0              ;  
+    ArrayEnd db '"', 10, ']', 10, 0     ;  япоследний токен обрамляется так
+    HexDigits db "0123456789abcdef"     ;  
+
+    BadName db "Передай один файл с расширением .atl", 10, 0         
+    BadFile db "Не получилось прочитать файл", 10, 0                  
+    BadChar db "Непонятный символ: ", 0                             
+    BadArray db "Не получилось записать tokens.json", 10, 0         
+    BadWrite db "Не получилось напечатать токены", 10, 0            
+
+section .data
+    TempName db ".tokens-"          ;   
+    TempPid db "00000000.tmp", 0    ;   
+
+section .text
+_start:
+    mov eax, [esp]
+    dec eax                     ; число аргументов без имени программы
+    lea ecx, [esp + 8]          ; argv[1]
+    test eax, eax
+    jz .source
+    mov esi, [ecx]
+    mov edi, AstFlag
+    push ecx
+    mov ecx, 6                  ; сравниваем и завершающий ноль
+    repe cmpsb
+    pop ecx
+    jne .source
+    mov byte [AstMode], 1
+    add ecx, 4
+    dec eax
+.source:
+    call SOURCE_NAME            ; в ebx вернётся путь
+    call MAP_FILE               ; файл теперь лежит в памяти
+    cmp byte [AstMode], 0
+    je .lexer
+    call PARSE_PROGRAM          ; eax = корень дерева
+    call PRINT_AST
+    jmp .exit
+.lexer:
+    call PRINT_TOKENS
+
+    ; необязательный вывод для себя. закомментил этот call и осталась ток консоль
+    call SAVE_ARRAY
+
+.exit:
+    mov eax, 1
+    xor ebx, ebx
+    int 0x80
+
+SOURCE_NAME:
+    mov ebx, MyFile             ; файл не дали, ну ладно, свой есть
+    test eax, eax
+    jz .done
+    cmp eax, 1
+    jne .bad_name
+    mov ebx, [ecx]
+    mov ecx, ebx
+.find_end:
+    cmp byte [ecx], 0
+    je .check
+    inc ecx
+    jmp .find_end
+.check:
+    sub ecx, ebx
+    cmp ecx, 4
+    jb .bad_name
+    cmp dword [ebx + ecx - 4], '.atl'
+    jne .bad_name
+.done:
+    ret
+.bad_name:
+    mov ecx, BadName
+    jmp ERROR
+
+MAP_FILE:
+    mov eax, 5                  ; open, ток чтение
+    xor ecx, ecx
+    int 0x80
+    test eax, eax
+    js .bad_file
+    mov edi, eax                ; дескриптор
+
+    mov ebx, edi
+    mov eax, 19                 ; прыгнули в конец, узнали скок там байт
+    xor ecx, ecx
+    mov edx, 2
+    int 0x80
+    test eax, eax
+    js .bad_file
+    mov esi, eax
+    mov ebp, eax
+    jz .ready                   ; пустой файл, работы ровно ноль байт)
+
+    mov ecx, eax                ; размер
+    xor ebx, ebx                ; адрес линукс сам подберёт
+    mov edx, 1                  ; PROT_READ
+    mov esi, 2                  ; MAP_PRIVATE
+    xor ebp, ebp                ; от начала файла
+    mov eax, 192
+    int 0x80
+    cmp eax, -4095
+    jae .bad_file
+    mov esi, eax
+    lea ebp, [esi + ecx]        ; до ebp доползли и хватит
+.ready:
+    mov [FileStart], esi
+    mov eax, 6                  ; mmap останется, дескриптор уже можно закрыть
+    mov ebx, edi
+    int 0x80
+    ret
+.bad_file:
+    mov ecx, BadFile
+    jmp ERROR
+
+RESET_SCAN:
+    mov esi, [FileStart]
+    mov dword [PrevToken], EndLine
+    ret
+
+; один вызов — один токен. ecx = тип, от edi до esi лежит сама лексема
+NEXT_TOKEN:
+.skip:
+    cmp esi, ebp
+    je .eof
+    mov edi, esi
+    mov al, [esi]
+    inc esi
+    cmp al, ' '
+    je .skip
+    cmp al, 9                   ; таб
+    je .skip
+    cmp al, 13                  ; винда перед переносом ещё и это подкидывает
+    je .skip
+    cmp al, 10
+    je .newline
+    cmp al, '-'
+    je .dash
+    cmp al, '0'
+    jb .sign
+    cmp al, '9'
+    jbe .number
+    cmp al, 'a'
+    jb .sign
+    cmp al, 'z'
+    ja .sign
+    call READ_WORD
+    jmp .done
+.number:
+    call READ_NUMBER
+    jmp .done
+.dash:
+    call READ_DASH
+    jmp .done
+.sign:
+    call READ_SIGN
+    jmp .done
+.newline:
+    cmp dword [PrevToken], EndLine
+    je .skip                    ; хоть сорок пробелов набей, токена там всё ещё ноль
+    mov ecx, EndLine
+    jmp .marker
+.eof:
+    mov ecx, EndFile
+.marker:
+    mov edi, esi                ; у EOL и EOF печатаем ток название
+.done:
+    mov [PrevToken], ecx
+    ret
+
+READ_WORD:
+.next:
+    cmp esi, ebp
+    je .classify
+    mov al, [esi]
+    cmp al, 'a'
+    jb .digit
+    cmp al, 'z'
+    ja .classify
+    jmp .take
+.digit:
+    cmp al, '0'
+    jb .classify
+    cmp al, '9'
+    ja .classify
+.take:
+    inc esi
+    jmp .next
+.classify:
+    mov ecx, NameToken
+    mov edx, esi
+    sub edx, edi
+    cmp edx, 3
+    je .check_int
+    cmp edx, 6                  ; кто назвал переменную stdout2, тот сам с ней и живёт)
+    jne .done
+    cmp dword [edi], 'retu'
+    je .check_return
+    cmp dword [edi], 'stdo'
+    jne .done
+    cmp word [edi + 4], 'ut'
+    jne .done
+    mov ecx, StdoutToken
+    ret
+.check_int:
+    cmp word [edi], 'in'
+    jne .done
+    cmp byte [edi + 2], 't'
+    jne .done
+    mov ecx, TypeIntToken
+    ret
+.check_return:
+    cmp word [edi + 4], 'rn'
+    jne .done
+    mov ecx, ReturnToken
+.done:
+    ret
+
+READ_NUMBER:
+    mov ecx, IntToken
+.next:
+    cmp esi, ebp
+    je .done
+    mov al, [esi]
+    cmp al, '0'
+    jb .done
+    cmp al, '9'
+    ja .done
+    inc esi
+    jmp .next
+.done:
+    ret
+
+READ_DASH:
+    ; минус устроился на три работы. в x->-2 сперва стрелка, потом знак числа
+    mov ecx, MinusToken
+    cmp esi, ebp
+    je .done
+    mov al, [esi]
+    cmp al, '>'
+    je .arrow
+    cmp al, '0'
+    jb .done
+    cmp al, '9'
+    ja .done
+    mov edx, [PrevToken]        ; после значения минус от двойки отцепляем
+    cmp edx, NameToken
+    je .done
+    cmp edx, IntToken
+    je .done
+    cmp edx, RightParenToken
+    je .done
+    cmp edx, StdoutToken
+    je .done
+    jmp READ_NUMBER
+.arrow:
+    inc esi
+    mov ecx, ArrowToken
+.done:
+    ret
+
+READ_SIGN:
+    xor edx, edx
+.next:
+    cmp al, [Signs + edx]
+    je .found
+    inc edx
+    cmp edx, SignCount
+    jb .next
+    mov ebx, 2                  ; покажем, на каком товарище споткнулись
+    mov ecx, BadChar
+    call WRITE_TEXT
+    mov ecx, edi
+    mov edx, 1
+    call WRITE
+    mov ecx, NewLine
+    jmp ERROR
+.found:
+    mov ecx, [SignTokens + edx * 4]
+    ret
+
+PRINT_TOKENS:
+    call RESET_SCAN
+    mov ebx, 1
+.next:
+    call NEXT_TOKEN
+    call WRITE_TOKEN
+    mov ecx, NewLine
+    call WRITE_TEXT
+    cmp dword [PrevToken], EndFile
+    jne .next
+    ret
+
+; пишем тип и кусок исходника в ebx (консоль или файл)
+WRITE_TOKEN:
+    call WRITE_TEXT
+    mov ecx, edi
+    mov edx, esi
+    sub edx, edi
+    jnz WRITE
+    ret
+
+; необязательная часть, массив для просмотра. берём те же токены с начала файла
+SAVE_ARRAY:
+    call OPEN_TEMP_ARRAY
+    mov ecx, ArrayStart
+    call WRITE_TEXT
+    call RESET_SCAN
+.next:
+    mov ecx, ItemStart
+    call WRITE_TEXT
+    call NEXT_TOKEN
+    call WRITE_TOKEN
+    cmp dword [PrevToken], EndFile
+    je .last
+    mov ecx, ItemEnd
+    call WRITE_TEXT
+    jmp .next
+.last:
+    mov ecx, ArrayEnd           ; после EOF запятая уже лишняя
+    call WRITE_TEXT
+    mov eax, 6                  ; close
+    int 0x80
+    test eax, eax
+    js ARRAY_ERROR
+    mov eax, 38                 ; rename, готовый массив кладём на место старого
+    mov ebx, TempName
+    mov ecx, ArrayName
+    int 0x80
+    test eax, eax
+    js ARRAY_ERROR
+    mov byte [TempCreated], 0
+    ret
+
+OPEN_TEMP_ARRAY:
+    mov eax, 20                 ; getpid, у двух запущенных лексеров свои черновики
+    int 0x80
+    mov edi, TempPid + 7
+    mov ecx, 8
+.pid:
+    mov edx, eax
+    and edx, 15
+    mov dl, [HexDigits + edx]
+    mov [edi], dl
+    shr eax, 4
+    dec edi
+    loop .pid
+    mov eax, 5
+    mov ebx, TempName
+    mov ecx, 0o301              ; пишем в новый файл, чужой черновик не трогаем
+    mov edx, 0o644
+    int 0x80
+    test eax, eax
+    js ARRAY_ERROR
+    mov byte [TempCreated], 1
+    mov ebx, eax
+    ret
+
+WRITE_TEXT:
+    xor edx, edx
+.count:
+    cmp byte [ecx + edx], 0
+    je WRITE
+    inc edx
+    jmp .count
+
+WRITE:
+    mov eax, 4
+    int 0x80
+    cmp eax, -4                 ; отвлекли посреди записи, ладно, дубль два
+    je WRITE
+    test eax, eax
+    jle .failed
+    add ecx, eax
+    sub edx, eax
+    jnz WRITE
+    ret
+.failed:
+    cmp ebx, 2
+    je EXIT_FAILURE
+    cmp byte [TempCreated], 1
+    je ARRAY_ERROR
+    mov ecx, BadWrite
+    jmp ERROR
+
+ARRAY_ERROR:
+    mov ecx, BadArray
+ERROR:
+    mov ebx, 2
+    call WRITE_TEXT
+EXIT_FAILURE:
+    cmp byte [TempCreated], 0
+    je .exit
+    mov eax, 10                 ; unlink, недописанный массив нам ни к чему
+    mov ebx, TempName
+    int 0x80
+.exit:
+    mov eax, 1
+    mov ebx, 1
+    int 0x80
+
+; Парсер: [PrevToken] — токен, который только что вернул NEXT_TOKEN.
+; Каждая подпрограмма PARSE_ возвращает адрес разобранного узла в eax.
+PARSE_PROGRAM:
+    call RESET_SCAN
+    call NEXT_TOKEN
+    mov edx, ProgramKind
+    call NEW_NODE
+    push eax
+    lea ebx, [eax + NodeChild]
+.command:
+    cmp dword [PrevToken], EndFile
+    je .done
+    call PARSE_COMMAND
+    call APPEND_NODE
+    cmp dword [PrevToken], EndFile
+    je .done
+    mov edx, EndLine
+    call EXPECT_TOKEN
+    jmp .command
+.done:
+    pop eax
+    ret
+
+PARSE_COMMAND:
+    cmp dword [PrevToken], TypeIntToken
+    je PARSE_FUNCTION
+    call PARSE_EXPRESSION
+    mov edx, ArrowToken
+    call EXPECT_TOKEN
+    cmp dword [PrevToken], StdoutToken
+    je .print
+    mov edx, StdoutToken        ; присвоить значение можно только простому имени
+    cmp dword [eax + NodeKind], NameKind
+    jne SYNTAX_ERROR
+    mov dword [eax + NodeKind], AssignKind
+    push eax
+    call PARSE_EXPRESSION
+    mov ecx, eax
+    pop eax
+    mov [eax + NodeChild], ecx
+    ret
+.print:
+    push eax
+    call ADVANCE
+    mov edx, PrintKind
+    call NEW_NODE
+    pop dword [eax + NodeChild]
+    ret
+
+PARSE_FUNCTION:
+    call ADVANCE                ; int
+    mov edx, NameToken
+    cmp [PrevToken], edx
+    jne SYNTAX_ERROR
+    mov edx, DeclKind
+    call TOKEN_NODE
+    push eax                    ; корень функции
+    push ebx
+    lea ebx, [eax + NodeChild]
+    mov edx, LeftParenToken
+    call EXPECT_TOKEN
+    cmp dword [PrevToken], RightParenToken
+    je .end_params
+.param:
+    mov edx, TypeIntToken
+    call EXPECT_TOKEN
+    mov edx, NameToken
+    cmp [PrevToken], edx
+    jne SYNTAX_ERROR
+    mov edx, ParamKind
+    call TOKEN_NODE
+    call APPEND_NODE
+    cmp dword [PrevToken], CommaToken
+    jne .end_params
+    call ADVANCE
+    jmp .param
+.end_params:
+    mov edx, RightParenToken
+    call EXPECT_TOKEN
+    cmp dword [PrevToken], SemicolonToken
+    jne .body
+    call ADVANCE
+    jmp .done
+.body:
+    call OPTIONAL_EOL
+    mov edx, LeftBraceToken
+    call EXPECT_TOKEN
+    call OPTIONAL_EOL
+    mov edx, ReturnToken
+    call EXPECT_TOKEN
+    mov edx, ReturnKind
+    call NEW_NODE
+    call APPEND_NODE
+    push eax
+    call PARSE_EXPRESSION
+    pop ecx
+    mov [ecx + NodeChild], eax
+    mov edx, SemicolonToken
+    call EXPECT_TOKEN
+    call OPTIONAL_EOL
+    mov edx, RightBraceToken
+    call EXPECT_TOKEN
+    mov eax, [esp + 4]
+    mov dword [eax + NodeKind], FuncKind
+.done:
+    pop ebx
+    pop eax
+    ret
+
+; Приоритеты: + и - равны 1, * и / равны 2. Справа забираем только
+; более сильные операции: так a-b-c превращается в (a-b)-c.
+PARSE_EXPRESSION:
+    mov ecx, 1
+PARSE_BINARY:
+    push ebx
+    mov ebx, ecx                ; минимальный приоритет этого вызова
+    call PARSE_VALUE
+.operator:
+    mov edx, [PrevToken]
+    mov ecx, 1
+    cmp edx, PlusToken
+    je .priority
+    cmp edx, MinusToken
+    je .priority
+    inc ecx
+    cmp edx, StarToken
+    je .priority
+    cmp edx, SlashToken
+    jne .done
+.priority:
+    cmp ecx, ebx
+    jb .done
+    push ecx
+    push eax                    ; левый операнд уже разобран
+    mov edx, BinaryKind
+    call TOKEN_NODE
+    pop dword [eax + NodeChild]
+    pop ecx
+    push eax
+    inc ecx
+    call PARSE_BINARY
+    mov edx, eax
+    pop eax
+    mov ecx, [eax + NodeChild]
+    mov [ecx + NodeNext], edx
+    jmp .operator
+.done:
+    pop ebx
+    ret
+
+PARSE_VALUE:
+    mov edx, NumberKind
+    cmp dword [PrevToken], IntToken
+    je TOKEN_NODE
+    mov edx, ValueMsg
+    cmp dword [PrevToken], NameToken
+    jne SYNTAX_ERROR
+    mov edx, NameKind
+    call TOKEN_NODE
+    cmp dword [PrevToken], LeftParenToken
+    jne .done
+    mov dword [eax + NodeKind], CallKind
+    push eax
+    push ebx
+    lea ebx, [eax + NodeChild]
+    call ADVANCE
+    cmp dword [PrevToken], RightParenToken
+    je .close
+.arg:
+    call PARSE_EXPRESSION
+    call APPEND_NODE
+    cmp dword [PrevToken], CommaToken
+    jne .close
+    call ADVANCE
+    jmp .arg
+.close:
+    mov edx, RightParenToken
+    call EXPECT_TOKEN
+    pop ebx
+    pop eax
+.done:
+    ret
+
+; edx = вид, eax = новый узел. Берём память у Linux блоками по 256 узлов.
+NEW_NODE:
+    mov eax, [FreeNode]
+    cmp eax, [NodesEnd]
+    jne .ready
+    push ebx
+    xor ebx, ebx
+    mov eax, 45                 ; brk(0): текущий конец кучи
+    int 0x80
+    push eax
+    mov ebx, eax
+    add ebx, 256 * NodeSize
+    jc .no_space
+    mov eax, 45
+    int 0x80
+    cmp eax, ebx
+    jne .no_space
+    mov [NodesEnd], eax
+    pop eax
+    pop ebx
+.ready:
+    lea ecx, [eax + NodeSize]
+    mov [FreeNode], ecx
+    mov [eax + NodeKind], edx   ; остальные поля в новой памяти нулевые
+    ret
+.no_space:
+    mov ecx, NoNodeSpace
+    jmp ERROR
+
+; ebx указывает на свободное поле NodeChild или NodeNext.
+APPEND_NODE:
+    mov [ebx], eax
+    lea ebx, [eax + NodeNext]
+    ret
+
+TOKEN_NODE:
+    call NEW_NODE
+    mov [eax + NodeText], edi
+    mov ecx, esi
+    sub ecx, edi
+    mov [eax + NodeLength], ecx
+ADVANCE:
+    push eax
+    call NEXT_TOKEN
+    pop eax
+    ret
+
+OPTIONAL_EOL:
+    cmp dword [PrevToken], EndLine
+    je ADVANCE
+    ret
+
+EXPECT_TOKEN:
+    cmp [PrevToken], edx
+    je ADVANCE
+SYNTAX_ERROR:
+    mov ebx, 2
+    push edx
+    mov ecx, ExpectedMsg
+    call WRITE_TEXT
+    pop ecx
+    call WRITE_TEXT
+    mov ecx, FoundMsg
+    call WRITE_TEXT
+    mov ecx, [PrevToken]
+    call WRITE_TOKEN
+    mov ecx, NewLine
+    jmp ERROR
+
+PRINT_AST:
+    mov ebx, 1
+    call PRINT_NODE
+    mov ecx, NewLine
+    jmp WRITE_TEXT
+
+PRINT_NODE:
+    push esi
+    mov esi, eax
+    mov ecx, AstOpen
+    call WRITE_TEXT
+    mov ecx, [esi + NodeKind]
+    call WRITE_TEXT
+    cmp dword [esi + NodeLength], 0
+    je .children
+    mov ecx, AstSpace
+    call WRITE_TEXT
+    mov ecx, [esi + NodeText]
+    mov edx, [esi + NodeLength]
+    call WRITE
+.children:
+    mov esi, [esi + NodeChild]
+.next:
+    test esi, esi
+    jz .close
+    mov ecx, AstSpace
+    call WRITE_TEXT
+    mov eax, esi
+    call PRINT_NODE
+    mov esi, [esi + NodeNext]
+    jmp .next
+.close:
+    mov ecx, AstClose
+    pop esi
+    jmp WRITE_TEXT

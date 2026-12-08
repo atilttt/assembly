@@ -1,0 +1,9 @@
+int cost(int count, int price);
+
+int cost(int count, int price) {
+    return count * price;
+}
+
+money -> 100
+money -> money - cost(3, 20) + 10
+money / 2 -> stdout
