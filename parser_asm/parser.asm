@@ -114,76 +114,83 @@ section .data
 
 
 section .text
-_start:
+
+;main_function
+    _start:
+     mov eax, [esp]
+     dec eax                             
+     lea ecx, [esp + 8]
     
-    mov eax, [esp]
-    dec eax                             
-    lea ecx, [esp + 8]
-    
-    ; zf ?= 0
-    test eax, eax
-    jz .source
+     ; аргументы есть нет
+     test eax, eax
+     jz .source
 
-    mov esi, [ecx]
-    mov edi, AstFlag
+     mov esi, [ecx]
+     mov edi, AstFlag
 
-.check_flag:
-    mov dl, [esi]
-    cmp dl, [edi]
-    jne .source 
-    test dl, dl 
-    jz .ast
-    inc esi
-    inc edi
-    jmp .check_flag ; цунгцванг
+    .check_flag:
+        mov dl, [esi]
+        cmp dl, [edi]
+        jne .source 
+        test dl, dl 
+        jz .ast
+        inc esi
+        inc edi
+        jmp .check_flag ; цунгцванг
 
-.ast:
-    mov byte [AstMode], 1
-    add ecx, 4
-    dec eax
-.source:
-    call SOURCE_NAME            ; в ebx вернётся путь
-    call MAP_FILE               ; файл теперь лежит в памяти
-    cmp byte [AstMode], 0
-    je .lexer
-    call PARSE_PROGRAM          ; eax = корень дерева
-    call PRINT_AST
-    jmp .exit
-.lexer:
-    call PRINT_TOKENS
+    .ast:
+        mov byte [AstMode], 1
+        add ecx, 4
+        dec eax
 
-    ; необязательный вывод для себя. закомментил этот call и осталась ток консоль
-    call SAVE_ARRAY
+    .source:
+        call SOURCE_NAME            
+        call MAP_FILE               
+        cmp byte [AstMode], 0
+        je .lexer
+        call PARSE_PROGRAM          
+        call PRINT_AST
+        jmp .exit
 
-.exit:
-    mov eax, 1
-    xor ebx, ebx
-    int 0x80
+     .lexer:
+        call PRINT_TOKENS
+        call SAVE_ARRAY
 
-SOURCE_NAME:
-    mov ebx, MyFile             ; файл не дали, ну ладно, свой есть
-    test eax, eax
-    jz .done
-    cmp eax, 1
-    jne .bad_name
-    mov ebx, [ecx]
-    mov ecx, ebx
-.find_end:
-    cmp byte [ecx], 0
-    je .check
-    inc ecx
-    jmp .find_end
-.check:
-    sub ecx, ebx
-    cmp ecx, 4
-    jb .bad_name
-    cmp dword [ebx + ecx - 4], '.atl'
-    jne .bad_name
-.done:
-    ret
-.bad_name:
-    mov ecx, BadName
-    jmp ERROR
+    .exit:
+        mov eax, 1
+        xor ebx, ebx
+        int 0x80
+;main_function
+
+
+
+;source_name_function
+    SOURCE_NAME:
+        mov ebx, MyFile             ; кинем туда хелп 
+        test eax, eax
+        jz .done
+        cmp ex, 1
+        jne .bad_name
+        mov ebx, [ecx]
+        mov ecx, ebx
+    .find_end:
+        cmp byte [ecx], 0
+        je .check
+        inc ecx 
+        jmp .find_end
+    .check:
+        sub ecx, ebx
+        cmp ecx, 4
+        jb .bad_name
+        cmp dword [ebx + ecx - 4], '.atl'
+        jne .bad_name
+    .done:
+        ret
+    .bad_name:
+        mov ecx, BadName
+        jmp ERROR
+;source_name_function
+
 
 MAP_FILE:
     mov eax, 5                  ; open, ток чтение
