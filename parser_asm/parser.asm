@@ -115,18 +115,18 @@ section .data
 
 section .text
 
-;main_function
+;main(int argc[], char *argv[])
     _start:
-     mov eax, [esp]
-     dec eax                             
-     lea ecx, [esp + 8]
+        mov eax, [esp]
+        dec eax                             
     
-     ; аргументы есть нет
-     test eax, eax
-     jz .source
+        
+        test eax, eax
+        jz .source
 
-     mov esi, [ecx]
-     mov edi, AstFlag
+        lea ecx, [esp + 8]
+        mov esi, [ecx]
+        mov edi, AstFlag
 
     .check_flag:
         mov dl, [esi]
@@ -140,7 +140,7 @@ section .text
 
     .ast:
         mov byte [AstMode], 1
-        add ecx, 4
+        add ecx, 4 ; find file .atl
         dec eax
 
     .source:
@@ -160,77 +160,91 @@ section .text
         mov eax, 1
         xor ebx, ebx
         int 0x80
-;main_function
+;main(int argc[], char *argv[])
 
 
 
 ;source_name_function
     SOURCE_NAME:
-        mov ebx, MyFile             ; кинем туда хелп 
-        test eax, eax
-        jz .done
-        cmp ex, 1
-        jne .bad_name
-        mov ebx, [ecx]
-        mov ecx, ebx
-    .find_end:
-        cmp byte [ecx], 0
-        je .check
-        inc ecx 
-        jmp .find_end
-    .check:
-        sub ecx, ebx
-        cmp ecx, 4
-        jb .bad_name
-        cmp dword [ebx + ecx - 4], '.atl'
-        jne .bad_name
-    .done:
-        ret
-    .bad_name:
-        mov ecx, BadName
-        jmp ERROR
+            mov ebx, MyFile             ; --help  
+            test eax, eax
+            jz .done 
+            cmp eax, 1
+            jne .bad_name
+            mov ebx, [ecx]
+            mov ecx, ebx
+
+        .find_end:
+            cmp byte [ecx], 0
+            je .check
+            inc ecx 
+            jmp .find_end ; цунгцванг
+    
+        .check:
+            sub ecx, ebx
+            cmp ecx, 4
+            jb .bad_name
+            cmp dword [ebx + ecx - 4], '.atl'
+            jne .bad_name
+    
+        .bad_name:
+            mov ecx, BadName
+            jmp ERROR
+    
+        .done:
+            ret 
 ;source_name_function
 
 
-MAP_FILE:
-    mov eax, 5                  ; open, ток чтение
-    xor ecx, ecx
-    int 0x80
-    test eax, eax
-    js .bad_file
-    mov edi, eax                ; дескриптор
+    MAP_FILE:
+            ;open
+            mov eax, 5                  
+            xor ecx, ecx
+            int 0x80
+            
+            test eax, eax
+            js .bad_file
+            ;open
 
-    mov ebx, edi
-    mov eax, 19                 ; прыгнули в конец, узнали скок там байт
-    xor ecx, ecx
-    mov edx, 2
-    int 0x80
-    test eax, eax
-    js .bad_file
-    mov esi, eax
-    mov ebp, eax
-    jz .ready                   ; пустой файл, работы ровно ноль байт)
+            mov edi, eax
+            xor ecx, ecx
+                        
+            ;lseek
+            mov eax, 19
+            mov ebx, edi
+            mov edx, 2
+            int 0x80
+            ;lseek
 
-    mov ecx, eax                ; размер
-    xor ebx, ebx                ; адрес линукс сам подберёт
-    mov edx, 1                  ; PROT_READ
-    mov esi, 2                  ; MAP_PRIVATE
-    xor ebp, ebp                ; от начала файла
-    mov eax, 192
-    int 0x80
-    cmp eax, -4095
-    jae .bad_file
-    mov esi, eax
-    lea ebp, [esi + ecx]        ; до ebp доползли и хватит
-.ready:
-    mov [FileStart], esi
-    mov eax, 6                  ; mmap останется, дескриптор уже можно закрыть
-    mov ebx, edi
-    int 0x80
-    ret
-.bad_file:
-    mov ecx, BadFile
-    jmp ERROR
+            test eax, eax
+            js .bad_file
+            mov esi, eax
+            mov ebp, eax
+            jz .ready                   
+
+            mov ecx, eax               
+            xor ebx, ebx               
+            mov edx, 1                 
+            mov esi, 2                 
+            xor ebp, ebp               
+            mov eax, 192
+            int 0x80
+
+            cmp eax, -4095
+            jae .bad_file
+            mov esi, eax
+            lea ebp, [esi + ecx]        ; до ebp доползли и хватит
+        
+        .ready:
+            mov [FileStart], esi
+            mov eax, 6                  ; mmap останется, дескриптор уже можно закрыть
+            mov ebx, edi
+            int 0x80
+
+            ret
+        .bad_file:
+            mov ecx, BadFile
+            jmp ERROR
 
 RESET_SCAN:
     mov esi, [FileStart]
