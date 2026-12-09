@@ -52,13 +52,20 @@ section .rodata
     ; ================================ ТОКЕЕЕЕННННЫЫЫ ================================
 
     ; ================================ Все что связано с AST и тд ==========================
+    ; здесь все просто, переменных нет (ну формально), короче обьясню преподу, а кто будет читать сами разберетесь)
+    ; ну лан чуть чуть вам дам
+
     AstFlag db "--ast", 0 ; Строка --ast с нулём на конце. С ней в _start сравнивают первый аргумент.
-    NodeKind   equ 0
-    NodeText   equ 4      
-    NodeLength equ 8      
-    NodeChild  equ 12
-    NodeNext   equ 16
-    NodeSize   equ 20
+    NodeKind   equ 0      ; адрес строки  
+    NodeText   equ 4      ; адрес текста в памяти
+    NodeLength equ 8      ; длина его соответственно 
+    NodeChild  equ 12     ; адрес детины
+    NodeNext   equ 16     ; как пел макан БРАТ
+    NodeSize   equ 20     ; сами понимать должны
+
+    ; А тут сосбственно дерево друзья (оно так описывается, так интернет глаголит)
+    ; пример чтоб не плакали: x -> 5 eto: (assing x (int 5))
+    ;                         x -> stdout eto: (stdout (name x)))
 
     ProgramKind db "program", 0
     DeclKind    db "declare", 0
@@ -82,39 +89,55 @@ section .rodata
     Signs db "+*/(),{};"                ;    
     SignCount equ $ - Signs             ;  
     SignTokens dd PlusToken, StarToken, SlashToken, LeftParenToken, RightParenToken
-               dd CommaToken, LeftBraceToken, RightBraceToken, SemicolonToken       ;
- 
-    ArrayName db "tokens.json", 0       ;  че куда выводим
+               dd CommaToken, LeftBraceToken, RightBraceToken, SemicolonToken       
+
+    ; эт все для джейсона (не стетхема)
+    ArrayName db "tokens.json", 0       ;  че куда выводим (токены сюда лезут, парсер от туда читает, ну почти)
     ArrayStart db '[', 10, 0            ;  
     ItemStart db '  "', 0               ;  
     ItemEnd db '",', 10, 0              ;  
     ArrayEnd db '"', 10, ']', 10, 0     ;  япоследний токен обрамляется так
     HexDigits db "0123456789abcdef"     ;  
-
-    BadName db "Передай один файл с расширением .atl", 10, 0         
-    BadFile db "Не получилось прочитать файл", 10, 0                  
-    BadChar db "Непонятный символ: ", 0                             
-    BadArray db "Не получилось записать tokens.json", 10, 0         
+    
+    ;ERROR message
+    BadName db "файл .atl иначе не канает", 10, 0         
+    BadFile db "не любит читать компьютер (не получилось у него)", 10, 0                  
+    BadChar db "Це шо: ", 0                             
+    BadArray db "tokens.json error", 10, 0         
     BadWrite db "Не получилось напечатать токены", 10, 0            
 
+; а вы смотрели мистер робот?
 section .data
     TempName db ".tokens-"          ;   
     TempPid db "00000000.tmp", 0    ;   
 
+
+
 section .text
 _start:
+    
     mov eax, [esp]
-    dec eax                     ; число аргументов без имени программы
-    lea ecx, [esp + 8]          ; argv[1]
+    dec eax                             
+    lea ecx, [esp + 8]
+    
+    ; zf ?= 0
     test eax, eax
     jz .source
+
     mov esi, [ecx]
     mov edi, AstFlag
-    push ecx
-    mov ecx, 6                  ; сравниваем и завершающий ноль
-    repe cmpsb
-    pop ecx
-    jne .source
+
+.check_flag:
+    mov dl, [esi]
+    cmp dl, [edi]
+    jne .source 
+    test dl, dl 
+    jz .ast
+    inc esi
+    inc edi
+    jmp .check_flag ; цунгцванг
+
+.ast:
     mov byte [AstMode], 1
     add ecx, 4
     dec eax
