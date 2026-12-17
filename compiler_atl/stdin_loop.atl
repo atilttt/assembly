@@ -1,0 +1,10 @@
+x -> stdin
+y -> stdin
+z -> stdin
+
+while (z != 0)
+{
+    x -> x * x
+    y -> y * y
+    z -> z - 1
+}

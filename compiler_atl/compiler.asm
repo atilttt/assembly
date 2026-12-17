@@ -16,9 +16,9 @@ section .bss
 
 
 section .rodata
-    AsmHeader db "bits 32", 10
-              db "global _start", 10
-              db "section .text", 10
+    AsmHeader db "global _start", 10
+              db "section .bss", 10, 0
+    AsmText   db "section .text", 10
               db "print_int:", 10
               db "            sub esp, 16", 10
               db "            lea ecx, [esp + 15]", 10
@@ -49,10 +49,82 @@ section .rodata
               db "            int 0x80", 10
               db "            add esp, 16", 10
               db "            ret", 10, 0
+    ; read_int: один знаковый int32 из stdin, результат в eax.
+    AsmReadInt db 'read_int:', 10
+               db '    sub esp, 4', 10
+               db '    mov ecx, esp', 10
+               db '    xor edi, edi', 10
+               db '    xor esi, esi', 10
+               db '.skip:', 10
+               db '    call .byte', 10
+               db '    test eax, eax', 10
+               db '    jz .bad', 10
+               db "    cmp al, ' '", 10
+               db '    je .skip', 10
+               db '    cmp al, 9', 10
+               db '    jb .sign', 10
+               db '    cmp al, 13', 10
+               db '    jbe .skip', 10
+               db '.sign:', 10
+               db "    cmp al, '-'", 10
+               db '    jne .plus', 10
+               db '    inc esi', 10
+               db '    jmp .after_sign', 10
+               db '.plus:', 10
+               db "    cmp al, '+'", 10
+               db '    jne .digit', 10
+               db '.after_sign:', 10
+               db '    call .byte', 10
+               db '.digit:', 10
+               db "    sub eax, '0'", 10
+               db '    cmp eax, 9', 10
+               db '    ja .bad', 10
+               db '    imul edi, edi, 10', 10
+               db '    jo .bad', 10
+               db '    sub edi, eax', 10     ; накапливаем отрицательное: допустим и INT_MIN
+               db '    jo .bad', 10
+               db '    call .byte', 10
+               db '    test eax, eax', 10
+               db '    jz .done', 10
+               db "    cmp al, ' '", 10
+               db '    je .done', 10
+               db '    cmp al, 9', 10
+               db '    jb .digit', 10
+               db '    cmp al, 13', 10
+               db '    ja .digit', 10
+               db '.done:', 10
+               db '    mov eax, edi', 10
+               db '    test esi, esi', 10
+               db '    jnz .return', 10
+               db '    neg eax', 10
+               db '    jo .bad', 10
+               db '.return:', 10
+               db '    add esp, 4', 10
+               db '    ret', 10
+               db '.byte:', 10
+               db '    mov eax, 3', 10
+               db '    xor ebx, ebx', 10
+               db '    mov edx, 1', 10
+               db '    int 0x80', 10
+               db '    cmp eax, -4', 10
+               db '    je .byte', 10
+               db '    test eax, eax', 10
+               db '    js .bad', 10
+               db '    jz .eof', 10
+               db '    movzx eax, byte [ecx]', 10
+               db '    test eax, eax', 10
+               db '    jz .bad', 10
+               db '.eof:', 10
+               db '    ret', 10
+               db '.bad:', 10
+               db '    mov eax, 1', 10
+               db '    mov ebx, 1', 10
+               db '    int 0x80', 10, 0
+    AsmRead db 'call read_int', 10, 0
     AsmFrame db ':', 10, 'push ebp', 10, 'mov ebp, esp', 10, 0
     AsmReturn db 'pop ebp', 10, 'ret', 10, 0
-    AsmVariable db 'section .bss', 10, 'v_', 0
-    AsmReserve db ' resd 1', 10, 'section .text', 10, 0
+    AsmVariable db 'v_', 0
+    AsmReserve db ' resd 1', 10, 0
     AsmParam db 'mov eax, [ebp + 8', 0
     AsmFour db ' + 4', 0
     AsmFunction db 'f_', 0
@@ -129,6 +201,7 @@ section .rodata
     ;  
     
     SemicolonToken db "SEMICOLON ", 0   ;  запятульки и точки с запятульками
+    StdinToken db "STDIN ", 0
     StdoutToken db "STDOUT ", 0         ;  STDOUT - это stdout токен
     EndLine db "EOL", 0                 ;  конец строчечьки в конец строки вставлять будем
     EndFile db "EOF", 0                 ;  конец файличьки в конец файлика бахнем
@@ -159,6 +232,7 @@ section .rodata
     ParamKind   db "param", 0
     ReturnKind  db "return", 0
     AssignKind  db "assign", 0
+    InputKind   db "stdin", 0
     PrintKind   db "stdout", 0
     BinaryKind  db "binary", 0
     CallKind    db "call", 0
@@ -570,6 +644,14 @@ section .text
             ret
 
         .check_while:
+            cmp dword [edi], 'stdi'
+            jne .while_word
+            cmp byte [edi + 4], 'n'
+            jne .done
+            mov ecx, StdinToken
+            ret
+
+        .while_word:
             cmp dword [edi], 'whil'
 
             jne .done
@@ -658,6 +740,8 @@ section .text
             
             cmp edx, IntToken
 
+            je .done
+            cmp edx, StdinToken
             je .done
             
             cmp edx, RightParenToken
@@ -1332,6 +1416,13 @@ section .text
 ;parse_value_function
 
     PARSE_VALUE:
+            cmp dword [PrevToken], StdinToken
+            jne .number
+            call ADVANCE
+            mov edx, InputKind
+            jmp NEW_NODE
+
+        .number:
             mov edx, NumberKind
             cmp dword [PrevToken], IntToken
 
@@ -1532,6 +1623,12 @@ section .text
             mov [Commands], esi
             mov ecx, AsmHeader
             call WRITE_TEXT
+            call GEN_VARIABLES
+            mov esi, [Commands]
+            mov ecx, AsmText
+            call WRITE_TEXT
+            mov ecx, AsmReadInt
+            call WRITE_TEXT
 
         .functions:
             test esi, esi
@@ -1615,6 +1712,59 @@ section .text
 
 ;gen_stmt_function
 
+    ; Печатаем все глобальные ячейки в .bss до перехода в .text.
+    GEN_VARIABLES:
+        .next:
+            test esi, esi
+            jz .done
+            mov eax, [esi + NodeKind]
+            cmp eax, AssignKind
+            je .assign
+            cmp eax, FuncKind
+            je .children
+            cmp eax, BlockKind
+            je .children
+            cmp eax, IfKind
+            je .blocks
+            cmp eax, WhileKind
+            jne .advance
+        .blocks:
+            mov ecx, [esi + NodeChild]   ; условие не содержит присваиваний
+            mov ecx, [ecx + NodeNext]    ; первый блок, за ним возможный else
+            jmp .visit
+        .children:
+            mov ecx, [esi + NodeChild]
+        .visit:
+            push esi
+            push dword [Params]
+            cmp eax, FuncKind
+            jne .descend
+            mov [Params], ecx
+        .descend:
+            mov esi, ecx
+            call GEN_VARIABLES
+            pop dword [Params]
+            pop esi
+            jmp .advance
+        .assign:
+            mov edi, [Params]
+            mov eax, ParamKind
+            call FIND_NAME
+            je .advance
+            call FIND_VARIABLE
+            je .advance
+            call RECORD_VARIABLE
+            mov ecx, AsmVariable
+            call WRITE_TEXT
+            call GEN_TEXT
+            mov ecx, AsmReserve
+            call WRITE_TEXT
+        .advance:
+            mov esi, [esi + NodeNext]
+            jmp .next
+        .done:
+            ret
+
     GEN_STMT:
             mov eax, [esi + NodeKind]
             cmp eax, AssignKind
@@ -1658,17 +1808,6 @@ section .text
             call FIND_NAME
 
             je .store_param
-            call FIND_VARIABLE
-
-            je .store
-            call RECORD_VARIABLE
-            mov ecx, AsmVariable
-            call WRITE_TEXT
-            call GEN_TEXT
-            mov ecx, AsmReserve
-            call WRITE_TEXT
-
-        .store:
             push esi
             mov esi, [esi + NodeChild]
             call GEN_EXPR
@@ -1927,6 +2066,12 @@ section .text
 
     GEN_EXPR:
             mov eax, [esi + NodeKind]
+            cmp eax, InputKind
+            jne .check_binary
+            mov ecx, AsmRead
+            jmp WRITE_TEXT
+
+        .check_binary:
             cmp eax, BinaryKind
 
             je .binary
