@@ -121,6 +121,17 @@ section .rodata
                db '    mov ebx, 1', 10
                db '    int 0x80', 10, 0
     AsmRead db 'call read_int', 10, 0
+    AsmPrintText db 'print_text:', 10
+                 db '    mov eax, 4', 10
+                 db '    mov ebx, 1', 10
+                 db '    int 0x80', 10
+                 db '    ret', 10, 0
+    AsmRodataSection db 'section .rodata', 10, 0
+    PromptDbPrefix db ': db "', 0
+    PromptDbSuffix db '"', 10, 0
+    AsmPromptAddress db 'mov ecx, ', 0
+    AsmPromptLength db 10, 'mov edx, ', 0
+    AsmPrintTextCall db 10, 'call print_text', 10, 0
     AsmFrame db ':', 10, 'push ebp', 10, 'mov ebp, esp', 10, 0
     AsmReturn db 'pop ebp', 10, 'ret', 10, 0
     AsmVariable db 'v_', 0
@@ -202,7 +213,8 @@ section .rodata
     
     SemicolonToken db "SEMICOLON ", 0   ;  запятульки и точки с запятульками
     StdinToken db "STDIN ", 0
-    StdoutToken db "STDOUT ", 0         ;  STDOUT - это stdout токен
+    StdoutToken db "STDOUT ", 0
+    StringToken db "STRING ", 0         ;  STDOUT - это stdout токен
     EndLine db "EOL", 0                 ;  конец строчечьки в конец строки вставлять будем
     EndFile db "EOF", 0                 ;  конец файличьки в конец файлика бахнем
     NewLine db 10, 0                    ;  и перевод строки
@@ -241,6 +253,7 @@ section .rodata
     IfKind      db "if", 0
     WhileKind   db "while", 0
     BlockKind   db "block", 0
+    PromptKind  db "prompt", 0
     ExpectedMsg db "Ожидалось: ", 0
     FoundMsg    db ", получено: ", 0
     ValueMsg    db "число или имя", 0
@@ -502,6 +515,10 @@ section .text
             cmp al, '-'
 
             je .dash
+
+            cmp al, '"'
+
+            je .string
             
             cmp al, '0'                 ; 48
 
@@ -525,6 +542,11 @@ section .text
 
         .number:
             call READ_NUMBER
+
+            jmp .done
+
+        .string:
+            call READ_STRING
 
             jmp .done
 
@@ -761,6 +783,44 @@ section .text
         .done:
             ret
 ;read_dash_function
+
+;read_string_function
+
+    READ_STRING:
+            mov ecx, StringToken
+
+        .next:
+            cmp esi, ebp
+
+            je .bad
+            mov al, [esi]
+
+            cmp al, 10
+
+            je .bad
+
+            cmp al, '"'
+
+            je .done
+            inc esi
+
+            jmp .next
+
+        .done:
+            inc esi
+            ret
+
+        .bad:
+            mov ebx, 2
+            mov ecx, BadChar
+            call WRITE_TEXT
+            mov ecx, edi
+            mov edx, 1
+            call WRITE
+            mov ecx, NewLine
+
+            jmp ERROR
+;read_string_function
 
 ;read_sign_function
 
@@ -1085,6 +1145,9 @@ section .text
 ;parse_statement_function
 
     PARSE_STATEMENT:
+            cmp dword [PrevToken], StringToken
+
+            je PARSE_PROMPT
             cmp dword [PrevToken], IfToken
 
             je PARSE_IF
@@ -1136,6 +1199,22 @@ section .text
             pop dword [eax + NodeChild]
             ret
 ;parse_statement_function
+
+;parse_prompt_function
+
+    PARSE_PROMPT:
+            mov edx, PromptKind
+            call TOKEN_NODE
+            inc dword [eax + NodeText]
+            sub dword [eax + NodeLength], 2
+            push eax
+            mov edx, ArrowToken
+            call EXPECT_TOKEN
+            mov edx, StdinToken
+            call EXPECT_TOKEN
+            pop eax
+            ret
+;parse_prompt_function
 
 ;parse_return_function
 
@@ -1478,7 +1557,7 @@ section .text
             int 0x80
             push eax
             mov ebx, eax
-            add ebx, 256 * NodeSize
+            add ebx, 1024 * NodeSize
 
             jc .no_space
             mov eax, 45
@@ -1625,9 +1704,13 @@ section .text
             call WRITE_TEXT
             call GEN_VARIABLES
             mov esi, [Commands]
+            call GEN_PROMPTS
+            mov esi, [Commands]
             mov ecx, AsmText
             call WRITE_TEXT
             mov ecx, AsmReadInt
+            call WRITE_TEXT
+            mov ecx, AsmPrintText
             call WRITE_TEXT
 
         .functions:
@@ -1765,6 +1848,94 @@ section .text
         .done:
             ret
 
+;gen_prompts_function
+
+    GEN_PROMPTS:
+        .next:
+            test esi, esi
+            jz .done
+            mov eax, [esi + NodeKind]
+            cmp eax, PromptKind
+            je .prompt
+            cmp eax, FuncKind
+            je .children
+            cmp eax, BlockKind
+            je .children
+            cmp eax, IfKind
+            je .blocks
+            cmp eax, WhileKind
+            jne .advance
+        .blocks:
+            mov ecx, [esi + NodeChild]
+            mov ecx, [ecx + NodeNext]
+            jmp .visit
+        .children:
+            mov ecx, [esi + NodeChild]
+        .visit:
+            push esi
+            push ecx
+            mov esi, ecx
+            call GEN_PROMPTS
+            pop ecx
+            pop esi
+            jmp .advance
+        .prompt:
+            call NEXT_FLOW_LABEL
+            mov [esi + NodeChild], eax
+            push esi
+            push edi
+            push ebp
+            mov ecx, AsmRodataSection
+            call WRITE_TEXT
+            mov eax, [esi + NodeChild]
+            call GEN_FLOW_LABEL
+            mov ecx, PromptDbPrefix
+            call WRITE_TEXT
+            mov edx, [esi + NodeLength]
+            test edx, edx
+            jnz .raw_text
+            xor eax, eax
+            call WRITE_UINT
+            jmp .data_done
+        .raw_text:
+            mov ecx, [esi + NodeText]
+            call WRITE
+        .data_done:
+            mov ecx, PromptDbSuffix
+            call WRITE_TEXT
+            pop ebp
+            pop edi
+            pop esi
+        .advance:
+            mov esi, [esi + NodeNext]
+            jmp .next
+        .done:
+            ret
+
+    WRITE_UINT:
+            push esi
+            push edi
+            sub esp, 16
+            lea edi, [esp + 15]
+            mov esi, 10
+        .digit:
+            xor edx, edx
+            div esi
+            add dl, '0'
+            mov [edi], dl
+            dec edi
+            test eax, eax
+            jnz .digit
+            inc edi
+            mov ecx, edi
+            lea edx, [esp + 16]
+            sub edx, ecx
+            call WRITE
+            add esp, 16
+            pop edi
+            pop esi
+            ret
+
     GEN_STMT:
             mov eax, [esi + NodeKind]
             cmp eax, AssignKind
@@ -1782,6 +1953,8 @@ section .text
             cmp eax, WhileKind
 
             je .while
+            cmp eax, PromptKind
+            je .prompt
             ret
 
         .return:
@@ -1799,6 +1972,19 @@ section .text
             call GEN_EXPR
             pop esi
             mov ecx, AsmPrint
+
+            jmp WRITE_TEXT
+
+        .prompt:
+            mov ecx, AsmPromptAddress
+            call WRITE_TEXT
+            mov eax, [esi + NodeChild]
+            call GEN_FLOW_LABEL
+            mov ecx, AsmPromptLength
+            call WRITE_TEXT
+            mov eax, [esi + NodeLength]
+            call WRITE_UINT
+            mov ecx, AsmPrintTextCall
 
             jmp WRITE_TEXT
 
